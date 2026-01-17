@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "mesh.h"
 #include "colour.h"
@@ -7,7 +7,9 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
+#include <immintrin.h>
 
+#define OPT
 // Simple support class for a 2D vector
 class vec2D {
 public:
@@ -39,15 +41,28 @@ public:
 
 // Class representing a triangle for rendering purposes
 class triangle {
+    //TODO consider SoA
     Vertex v[3];       // Vertices of the triangle
     float area;        // Area of the triangle
     colour col[3];     // Colors for each vertex of the triangle
+#ifdef OPT
+    float invArea;
+#endif
 
 public:
     // Constructor initializes the triangle with three vertices
     // Input Variables:
     // - v1, v2, v3: Vertices defining the triangle
     triangle(const Vertex& v1, const Vertex& v2, const Vertex& v3) {
+#ifdef OPT
+        v[0] = v1; v[1] = v2; v[2] = v3;
+        float e1x = v[1].p[0] - v[0].p[0];
+        float e1y = v[1].p[1] - v[0].p[1];
+        float e2x = v[2].p[0] - v[0].p[0];
+        float e2y = v[2].p[1] - v[0].p[1];
+        area = std::fabs(e1x * e2y - e1y * e2x);
+        invArea = (area > 0.0001f) ? (1.0f / area) : 0.0f;
+#else
         v[0] = v1;
         v[1] = v2;
         v[2] = v3;
@@ -56,6 +71,7 @@ public:
         vec2D e1 = vec2D(v[1].p - v[0].p);
         vec2D e2 = vec2D(v[2].p - v[0].p);
         area = std::fabs(e1.x * e2.y - e1.y * e2.x);
+#endif
     }
 
     // Helper function to compute the cross product for barycentric coordinates
@@ -99,6 +115,100 @@ public:
     // - L: Light object for shading calculations
     // - ka, kd: Ambient and diffuse lighting coefficients
     void draw(Renderer& renderer, Light& L, float ka, float kd) {
+#ifdef OPT
+        if (area < 1.f) return;
+
+        vec2D minV, maxV;
+        getBoundsWindow(renderer.canvas, minV, maxV);
+
+        int minX = (int)minV.x;
+        int maxX = (int)ceil(maxV.x);
+        int minY = (int)minV.y;
+        int maxY = (int)ceil(maxV.y);
+
+        // Edge Function( (y1-y2)x + (x2-x1)y + x1(y2-y1)-y1(x2-x1) ) 
+        // result = 2*triangle area (signed) 
+        
+        // Edge 01: v0 -> v1
+        float a0 = v[0].p[1] - v[1].p[1];
+        float b0 = v[1].p[0] - v[0].p[0];
+        float c0 = -a0 * v[0].p[0] - b0 * v[0].p[1];
+
+        // Edge 12: v1 -> v2
+        float a1 = v[1].p[1] - v[2].p[1];
+        float b1 = v[2].p[0] - v[1].p[0];
+        float c1 = -a1 * v[1].p[0] - b1 * v[1].p[1];
+
+        // Edge 20: v2 -> v0
+        float a2 = v[2].p[1] - v[0].p[1];
+        float b2 = v[0].p[0] - v[2].p[0];
+        float c2 = -a2 * v[2].p[0] - b2 * v[2].p[1];
+
+        //AVX constants 8float
+        __m256 va0 = _mm256_set1_ps(a0); 
+        __m256 vb0 = _mm256_set1_ps(b0); 
+        __m256 vc0 = _mm256_set1_ps(c0);
+        __m256 va1 = _mm256_set1_ps(a1); 
+        __m256 vb1 = _mm256_set1_ps(b1); 
+        __m256 vc1 = _mm256_set1_ps(c1);
+        __m256 va2 = _mm256_set1_ps(a2); 
+        __m256 vb2 = _mm256_set1_ps(b2); 
+        __m256 vc2 = _mm256_set1_ps(c2);
+        __m256 vInvArea = _mm256_set1_ps(invArea);
+        __m256 vZero = _mm256_setzero_ps();
+        __m256 vStepX = _mm256_setr_ps(0, 1, 2, 3, 4, 5, 6, 7);
+
+        L.omega_i.normalise();//move out from loop, only need once
+
+        for (int y = minY; y < maxY; y++) {
+            float fy = (float)y;
+            __m256 vY = _mm256_set1_ps(fy);
+
+            for (int x = minX; x < maxX; x += 8) {
+                __m256 vX = _mm256_add_ps(_mm256_set1_ps((float)x), vStepX);
+                __m256 e0 = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(va0, vX), _mm256_mul_ps(vb0, vY)), vc0);
+                __m256 e1 = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(va1, vX), _mm256_mul_ps(vb1, vY)), vc1);
+                __m256 e2 = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(va2, vX), _mm256_mul_ps(vb2, vY)), vc2);
+                // e1>=0 && (e2>=0 && e3>=0)
+                __m256 mask = _mm256_and_ps(_mm256_cmp_ps(e0, vZero, _CMP_GE_OQ),
+                    _mm256_and_ps(_mm256_cmp_ps(e1, vZero, _CMP_GE_OQ), _mm256_cmp_ps(e2, vZero, _CMP_GE_OQ))
+                );
+                int maskInt = _mm256_movemask_ps(mask);
+                if (maskInt == 0) continue; 
+                __m256 vAlpha = _mm256_mul_ps(e0, vInvArea);
+                __m256 vBeta = _mm256_mul_ps(e1, vInvArea);
+                __m256 vGamma = _mm256_mul_ps(e2, vInvArea);
+
+                for (int i = 0; i < 8; ++i) {
+                    if ((maskInt >> i) & 1) {
+                        int curX = x + i;
+                        if (curX >= maxX) break;
+
+                        float alpha = ((float*)&vAlpha)[i];
+                        float beta = ((float*)&vBeta)[i];
+                        float gamma = ((float*)&vGamma)[i];
+                        colour c = interpolate(beta, gamma, alpha, v[0].rgb, v[1].rgb, v[2].rgb);
+                        c.clampColour();//actually no need for this
+                        float depth = interpolate(beta, gamma, alpha, v[0].p[2], v[1].p[2], v[2].p[2]);
+
+                        // Perform Z-buffer test and apply shading
+                        if (renderer.zbuffer(curX, y) > depth && depth > 0.001f) {
+                            vec4 normal = interpolate(beta, gamma, alpha, v[0].normal, v[1].normal, v[2].normal); // no need for normal lerp if fail the depth test
+                            normal.normalise();
+                            // typical shader begin
+                            float dot = std::max(vec4::dot(L.omega_i, normal), 0.0f);
+                            colour a = (c * kd) * (L.L * dot) + (L.ambient * ka); // using kd instead of ka for ambient
+                            // typical shader end
+                            unsigned char r, g, b;
+                            a.toRGB(r, g, b);
+                            renderer.canvas.draw(curX, y, r, g, b);
+                            renderer.zbuffer(curX, y) = depth;
+                        }
+                    }
+                }
+            }
+        }
+#else
         vec2D minV, maxV;
 
         // Get the screen-space bounds of the triangle
@@ -136,6 +246,7 @@ public:
                 }
             }
         }
+#endif
     }
 
     // Compute the 2D bounds of the triangle
