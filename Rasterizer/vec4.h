@@ -5,6 +5,7 @@
 // The `vec4` class represents a 4D vector and provides operations such as scaling, addition, subtraction, 
 // normalization, and vector products (dot and cross).
 class vec4 {
+public:
     union {
         struct {
             float x, y, z, w; // Components of the vector
@@ -12,7 +13,6 @@ class vec4 {
         float v[4];           // Array representation of the vector components
     };
 
-public:
     // Constructor to initialize the vector with specified values.
     // Default values: x = 0, y = 0, z = 0, w = 1.
     // Input Variables:
@@ -21,7 +21,8 @@ public:
     // - _z: Z component of the vector
     // - _w: W component of the vector (default is 1.0)
     vec4(float _x = 0.f, float _y = 0.f, float _z = 0.f, float _w = 1.f)
-        : x(_x), y(_y), z(_z), w(_w) {}
+        : x(_x), y(_y), z(_z), w(_w) {
+    }
 
     // Displays the components of the vector in a readable format.
     void display() {
@@ -107,5 +108,9 @@ public:
         x /= length;
         y /= length;
         z /= length;
+    }
+
+    float* getV() const{
+        return (float*)v;
     }
 };

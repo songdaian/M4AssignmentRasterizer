@@ -1,7 +1,8 @@
 #pragma once
 
 #include <concepts>
-
+#include <execution>
+#include "config.h"
 // Zbuffer class for managing depth values during rendering.
 // This class is template-constrained to only work with floating-point types (`float` or `double`).
 
@@ -48,10 +49,14 @@ public:
     // Clears the Z-buffer by setting all depth values to 1.0f,
     // which represents the farthest possible depth.
     void clear() {
+#if CLEAR_STRATEGY_FILL_N
+        std::fill_n(buffer, (width * height), T(1.0));
+#else
         // could also use fill_n
         for (unsigned int i = 0; i < width * height; i++) {
             buffer[i] = T(1.0); // Reset each depth value
         }
+#endif
     }
 
     // remove copying

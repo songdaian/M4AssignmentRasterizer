@@ -15,6 +15,7 @@
 #include "RNG.h"
 #include "light.h"
 #include "triangle.h"
+#include "config.h"
 
 // Main rendering function that processes a mesh, transforms its vertices, applies lighting, and draws triangles on the canvas.
 // Input Variables:
@@ -31,6 +32,7 @@ void render(Renderer& renderer, Mesh* mesh, matrix& camera, Light& L) {
         Vertex t[3]; // Temporary array to store transformed triangle vertices
 
         // Transform each vertex of the triangle
+UNROLL(3)
         for (unsigned int i = 0; i < 3; i++) {
             t[i].p = p * mesh->vertices[ind.v[i]].p; // Apply transformations
             t[i].p.divideW(); // Perspective division to normalize coordinates
@@ -259,8 +261,8 @@ void scene2() {
 // No input variables
 int main() {
     // Uncomment the desired scene function to run
-    scene1();
-    //scene2();
+    //scene1();
+    scene2();
     //sceneTest(); 
     
 

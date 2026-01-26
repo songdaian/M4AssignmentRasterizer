@@ -75,6 +75,9 @@ namespace GamesEngineeringBase
 	// The Window class manages the creation and rendering of a window
 	class Window
 	{
+	public:
+		unsigned int width = 0;                  // Window width
+		unsigned int height = 0;                 // Window height
 	private:
 		// Private member variables
 		HWND hwnd;                               // Handle to the window
@@ -95,8 +98,7 @@ namespace GamesEngineeringBase
 		int mousey;                              // Mouse Y-coordinate
 		MouseButtonState buttonStates[3];		 // Mouse button states
 		int mouseWheel;                          // Mouse wheel value
-		unsigned int width = 0;                  // Window width
-		unsigned int height = 0;                 // Window height
+
 		unsigned int paddedDataSize = 0;         // Padding for backbuffer memory allocation
 
 		// Static window procedure to handle window messages
