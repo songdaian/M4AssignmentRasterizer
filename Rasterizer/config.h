@@ -1,7 +1,6 @@
 #pragma once
 
 #define SIMD_DRAW 1
-#define SIMD_MATRIX_CALCULATION 0
 
 #define CLEAR_STRATEGY_FILL_N 1
 
@@ -14,3 +13,4 @@
 #define UNROLL(n) 
 #endif
 
+#define USE_SOA 1

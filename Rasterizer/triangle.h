@@ -42,9 +42,16 @@ public:
 // Class representing a triangle for rendering purposes
 class triangle {
     //TODO consider SoA
+#if USE_SOA
+    // SoA Data
+    float pX[3], pY[3], pZ[3];
+    float nX[3], nY[3], nZ[3];
+    float cR[3], cG[3], cB[3];
+#else
     Vertex v[3];       // Vertices of the triangle
-    float area;        // Area of the triangle
     colour col[3];     // Colors for each vertex of the triangle
+#endif
+    float area;        // Area of the triangle
 #if SIMD_DRAW
     float invArea;
 #endif
@@ -54,8 +61,33 @@ public:
     // Input Variables:
     // - v1, v2, v3: Vertices defining the triangle
     triangle(const Vertex& v1, const Vertex& v2, const Vertex& v3) {
+#if USE_SOA
+        pX[0] = v1.p[0]; pY[0] = v1.p[1]; pZ[0] = v1.p[2];
+        nX[0] = v1.normal[0]; nY[0] = v1.normal[1]; nZ[0] = v1.normal[2];
+        cR[0] = v1.rgb.r; cG[0] = v1.rgb.g; cB[0] = v1.rgb.b;
+
+        pX[1] = v2.p[0]; pY[1] = v2.p[1]; pZ[1] = v2.p[2];
+        nX[1] = v2.normal[0]; nY[1] = v2.normal[1]; nZ[1] = v2.normal[2];
+        cR[1] = v2.rgb.r; cG[1] = v2.rgb.g; cB[1] = v2.rgb.b;
+
+        pX[2] = v3.p[0]; pY[2] = v3.p[1]; pZ[2] = v3.p[2];
+        nX[2] = v3.normal[0]; nY[2] = v3.normal[1]; nZ[2] = v3.normal[2];
+        cR[2] = v3.rgb.r; cG[2] = v3.rgb.g; cB[2] = v3.rgb.b;
+
+        float e1x = pX[1] - pX[0];
+        float e1y = pY[1] - pY[0];
+        float e2x = pX[2] - pX[0];
+        float e2y = pY[2] - pY[0];
+        area = std::fabs(e1x * e2y - e1y * e2x);
 #if SIMD_DRAW
-        v[0] = v1; v[1] = v2; v[2] = v3;
+        invArea = (area > 0.0001f) ? (1.0f / area) : 0.0f;
+#endif
+
+#else
+        v[0] = v1;
+        v[1] = v2;
+        v[2] = v3;
+#if SIMD_DRAW
         float e1x = v[1].p[0] - v[0].p[0];
         float e1y = v[1].p[1] - v[0].p[1];
         float e2x = v[2].p[0] - v[0].p[0];
@@ -63,14 +95,11 @@ public:
         area = std::fabs(e1x * e2y - e1y * e2x);
         invArea = (area > 0.0001f) ? (1.0f / area) : 0.0f;
 #else
-        v[0] = v1;
-        v[1] = v2;
-        v[2] = v3;
-
         // Calculate the 2D area of the triangle
         vec2D e1 = vec2D(v[1].p - v[0].p);
         vec2D e2 = vec2D(v[2].p - v[0].p);
         area = std::fabs(e1.x * e2.y - e1.y * e2.x);
+#endif
 #endif
     }
 
@@ -91,9 +120,15 @@ public:
     // - alpha, beta, gamma: Barycentric coordinates of the point
     // Returns true if the point is inside the triangle, false otherwise
     bool getCoordinates(vec2D p, float& alpha, float& beta, float& gamma) {
+#if USE_SOA
+        alpha = getC(vec2D(pX[0], pY[0]), vec2D(pX[1], pY[1]), p) / area;
+        beta = getC(vec2D(pX[1], pY[1]), vec2D(pX[2], pY[2]), p) / area;
+        gamma = getC(vec2D(pX[2], pY[2]), vec2D(pX[0], pY[0]), p) / area;
+#else
         alpha = getC(vec2D(v[0].p), vec2D(v[1].p), p) / area;
         beta = getC(vec2D(v[1].p), vec2D(v[2].p), p) / area;
         gamma = getC(vec2D(v[2].p), vec2D(v[0].p), p) / area;
+#endif
 
         if (alpha < 0.f || beta < 0.f || gamma < 0.f) return false;
         return true;
@@ -132,6 +167,19 @@ public:
         // Edge Function( (y1-y2)x + (x2-x1)y + x1(y2-y1)-y1(x2-x1) ) 
         // result = 2*triangle area (signed)    
         // Edge 01: v0 -> v1
+#if USE_SOA
+        float a0 = pY[0] - pY[1];
+        float b0 = pX[1] - pX[0];
+        float c0 = -a0 * pX[0] - b0 * pY[0];
+        // Edge 12: v1 -> v2
+        float a1 = pY[1] - pY[2];
+        float b1 = pX[2] - pX[1];
+        float c1 = -a1 * pX[1] - b1 * pY[1];
+        // Edge 20: v2 -> v0
+        float a2 = pY[2] - pY[0];
+        float b2 = pX[0] - pX[2];
+        float c2 = -a2 * pX[2] - b2 * pY[2];
+#else
         float a0 = v[0].p[1] - v[1].p[1];
         float b0 = v[1].p[0] - v[0].p[0];
         float c0 = -a0 * v[0].p[0] - b0 * v[0].p[1];
@@ -143,6 +191,7 @@ public:
         float a2 = v[2].p[1] - v[0].p[1];
         float b2 = v[0].p[0] - v[2].p[0];
         float c2 = -a2 * v[2].p[0] - b2 * v[2].p[1];
+#endif
 
         //edge function coefficients 8float
         __m256 va0 = _mm256_set1_ps(a0); 
@@ -162,6 +211,31 @@ public:
         __m256 v255 = _mm256_set1_ps(255.0f);
 
 
+#if USE_SOA
+        __m256 v0_rgb_r = _mm256_set1_ps(cR[0]);
+        __m256 v0_rgb_g = _mm256_set1_ps(cG[0]);
+        __m256 v0_rgb_b = _mm256_set1_ps(cB[0]);
+        __m256 v1_rgb_r = _mm256_set1_ps(cR[1]);
+        __m256 v1_rgb_g = _mm256_set1_ps(cG[1]);
+        __m256 v1_rgb_b = _mm256_set1_ps(cB[1]);
+        __m256 v2_rgb_r = _mm256_set1_ps(cR[2]);
+        __m256 v2_rgb_g = _mm256_set1_ps(cG[2]);
+        __m256 v2_rgb_b = _mm256_set1_ps(cB[2]);
+
+        __m256 v0_n_x = _mm256_set1_ps(nX[0]);
+        __m256 v0_n_y = _mm256_set1_ps(nY[0]);
+        __m256 v0_n_z = _mm256_set1_ps(nZ[0]);
+        __m256 v1_n_x = _mm256_set1_ps(nX[1]);
+        __m256 v1_n_y = _mm256_set1_ps(nY[1]);
+        __m256 v1_n_z = _mm256_set1_ps(nZ[1]);
+        __m256 v2_n_x = _mm256_set1_ps(nX[2]);
+        __m256 v2_n_y = _mm256_set1_ps(nY[2]);
+        __m256 v2_n_z = _mm256_set1_ps(nZ[2]);
+
+        __m256 v0_z = _mm256_set1_ps(pZ[0]);
+        __m256 v1_z = _mm256_set1_ps(pZ[1]);
+        __m256 v2_z = _mm256_set1_ps(pZ[2]);
+#else
         __m256 v0_rgb_r = _mm256_set1_ps(v[0].rgb.r);
         __m256 v0_rgb_g = _mm256_set1_ps(v[0].rgb.g);
         __m256 v0_rgb_b = _mm256_set1_ps(v[0].rgb.b);
@@ -185,6 +259,7 @@ public:
         __m256 v0_z = _mm256_set1_ps(v[0].p[2]);
         __m256 v1_z = _mm256_set1_ps(v[1].p[2]);
         __m256 v2_z = _mm256_set1_ps(v[2].p[2]);
+#endif
 
         L.omega_i.normalise();
         auto KdLL = L.L * kd;
@@ -296,10 +371,25 @@ UNROLL(4)
                 // Check if the pixel lies inside the triangle
                 if (getCoordinates(vec2D((float)x, (float)y), alpha, beta, gamma)) {
                     // Interpolate color, depth, and normals
+#if USE_SOA
+                    // manual interpolation for SOA
+                    float cr = interpolate(beta, gamma, alpha, cR[0], cR[1], cR[2]);
+                    float cg = interpolate(beta, gamma, alpha, cG[0], cG[1], cG[2]);
+                    float cb = interpolate(beta, gamma, alpha, cB[0], cB[1], cB[2]);
+                    colour c(cr, cg, cb);
+                    c.clampColour();
+                    float depth = interpolate(beta, gamma, alpha, pZ[0], pZ[1], pZ[2]);
+                    vec4 normal;
+                    normal[0] = interpolate(beta, gamma, alpha, nX[0], nX[1], nX[2]);
+                    normal[1] = interpolate(beta, gamma, alpha, nY[0], nY[1], nY[2]);
+                    normal[2] = interpolate(beta, gamma, alpha, nZ[0], nZ[1], nZ[2]);
+                    normal[3] = 0.f; // vector has 0 w
+#else
                     colour c = interpolate(beta, gamma, alpha, v[0].rgb, v[1].rgb, v[2].rgb);
                     c.clampColour();
                     float depth = interpolate(beta, gamma, alpha, v[0].p[2], v[1].p[2], v[2].p[2]);
                     vec4 normal = interpolate(beta, gamma, alpha, v[0].normal, v[1].normal, v[2].normal);
+#endif
                     normal.normalise();
 
                     // Perform Z-buffer test and apply shading
@@ -324,6 +414,16 @@ UNROLL(4)
     // Output Variables:
     // - minV, maxV: Minimum and maximum bounds in 2D space
     void getBounds(vec2D& minV, vec2D& maxV) {
+#if USE_SOA
+        minV = vec2D(pX[0], pY[0]);
+        maxV = vec2D(pX[0], pY[0]);
+        for (unsigned int i = 1; i < 3; i++) {
+            minV.x = std::min(minV.x, pX[i]);
+            minV.y = std::min(minV.y, pY[i]);
+            maxV.x = std::max(maxV.x, pX[i]);
+            maxV.y = std::max(maxV.y, pY[i]);
+        }
+#else
         minV = vec2D(v[0].p);
         maxV = vec2D(v[0].p);
         for (unsigned int i = 1; i < 3; i++) {
@@ -332,6 +432,7 @@ UNROLL(4)
             maxV.x = std::max(maxV.x, v[i].p[0]);
             maxV.y = std::max(maxV.y, v[i].p[1]);
         }
+#endif
     }
 
     // Compute the 2D bounds of the triangle, clipped to the canvas
@@ -363,9 +464,15 @@ UNROLL(4)
 
     // Debugging utility to display the coordinates of the triangle vertices
     void display() {
+#if USE_SOA
+        for (unsigned int i = 0; i < 3; i++) {
+            std::cout << pX[i] << ", " << pY[i] << ", " << pZ[i] << std::endl;
+        }
+#else
         for (unsigned int i = 0; i < 3; i++) {
             v[i].p.display();
         }
+#endif
         std::cout << std::endl;
     }
 };
