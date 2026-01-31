@@ -368,8 +368,8 @@ namespace GamesEngineeringBase
 			devcontext->OMSetRenderTargets(1, &rtv, NULL);
 
 			// Calculate padding for GPU alignment
-			unsigned int dataSize = width * height * 3;
-			paddedDataSize = ((dataSize + 3) / 4) * 4;
+			unsigned int dataSize = width * height * 4;
+			paddedDataSize = dataSize;
 
 			// Create buffer to hold the back buffer image
 			D3D11_BUFFER_DESC bufferDesc = {};
@@ -417,17 +417,8 @@ namespace GamesEngineeringBase
             float4 PS(VSOut psInput) : SV_Target0\
             {\
 				uint pixelIndex = (int(psInput.pos.y) * WIDTH) + int(psInput.pos.x); \
-				uint offset = pixelIndex * 3;\
-				uint inner = offset & 3;\
-				uint baseAddress = offset & ~3;\
-				uint data = 1;\
-				if (inner == 0)\
-				{\
-					data = buf.Load(baseAddress) & 0xFFFFFF;\
-				} else\
-				{\
-					data = ((buf.Load(baseAddress) >> (inner * 8)) | (buf.Load(baseAddress + 4) << ((4 - inner) * 8))) & 0xFFFFFF;\
-				}\
+				uint offset = pixelIndex * 4;\
+				uint data = buf.Load(offset);\
 				float r = (data & 0xFF) / 255.0;\
 				float g = ((data >> 8) & 0xFF) / 255.0; \
 				float b = ((data >> 16) & 0xFF) / 255.0; \
@@ -510,34 +501,37 @@ namespace GamesEngineeringBase
 		// Draws a pixel at (x, y) with the specified RGB color
 		void draw(int x, int y, unsigned char r, unsigned char g, unsigned char b)
 		{
-			int index = ((y * width) + x) * 3;
+			int index = ((y * width) + x) * 4;
 			image[index] = r;
 			image[index + 1] = g;
 			image[index + 2] = b;
+			image[index + 3] = 255;
 		}
 
 		// Draws a pixel at the specified pixel index with the given RGB color
 		void draw(int pixelIndex, unsigned char r, unsigned char g, unsigned char b)
 		{
-			int index = pixelIndex * 3;
+			int index = pixelIndex * 4;
 			image[index] = r;
 			image[index + 1] = g;
 			image[index + 2] = b;
+			image[index + 3] = 255;
 		}
 
 		// Draws a pixel at (x, y) using the color from the provided pixel array
 		void draw(int x, int y, unsigned char* pixel)
 		{
-			int index = ((y * width) + x) * 3;
+			int index = ((y * width) + x) * 4;
 			image[index] = pixel[0];
 			image[index + 1] = pixel[1];
 			image[index + 2] = pixel[2];
+			image[index + 3] = 255;
 		}
 
 		// Clears the back buffer by setting all pixels to black
 		void clear()
 		{
-			memset(image, 0, width * height * 3 * sizeof(unsigned char));
+			memset(image, 0, width * height * 4 * sizeof(unsigned char));
 		}
 
 		// Presents the back buffer to the screen

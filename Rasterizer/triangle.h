@@ -41,7 +41,6 @@ public:
 
 // Class representing a triangle for rendering purposes
 class triangle {
-    //TODO consider SoA
 #if USE_SOA
     // SoA Data
     float pX[3], pY[3], pZ[3];
@@ -153,7 +152,11 @@ public:
     // - renderer: Renderer object for drawing
     // - L: Light object for shading calculations
     // - ka, kd: Ambient and diffuse lighting coefficients
+#if MULTITHREADS
+    void draw(Renderer& renderer, Light& L, float ka, float kd, int tx, int ty, int tw, int th) {
+#else
     void draw(Renderer& renderer, Light& L, float ka, float kd) {
+#endif
 #if SIMD_DRAW
         if (area < 1.f) return;
 
@@ -163,11 +166,24 @@ public:
         int maxX = (int)ceil(maxV.x);
         int minY = (int)minV.y;
         int maxY = (int)ceil(maxV.y);
+#if MULTITHREADS
 
+        int scanMinX = std::max(minX, tx);
+        int scanMaxX = std::min(maxX, tx + tw);
+        int scanMinY = std::max(minY, ty);
+        int scanMaxY = std::min(maxY, ty + th);
+
+        if (scanMinX >= scanMaxX || scanMinY >= scanMaxY) return;
+#else
+        int scanMinX = minX;
+        int scanMaxX = maxX;
+        int scanMinY = minY;
+        int scanMaxY = maxY;
+#endif
+#if USE_SOA
         // Edge Function( (y1-y2)x + (x2-x1)y + x1(y2-y1)-y1(x2-x1) ) 
         // result = 2*triangle area (signed)    
         // Edge 01: v0 -> v1
-#if USE_SOA
         float a0 = pY[0] - pY[1];
         float b0 = pX[1] - pX[0];
         float c0 = -a0 * pX[0] - b0 * pY[0];
@@ -209,7 +225,7 @@ public:
         __m256 vZero = _mm256_setzero_ps();
         __m256 vStepX = _mm256_setr_ps(0, 1, 2, 3, 4, 5, 6, 7);
         __m256 v255 = _mm256_set1_ps(255.0f);
-
+        __m256i vFF000000 = _mm256_set1_epi32(0xFF000000);
 
 #if USE_SOA
         __m256 v0_rgb_r = _mm256_set1_ps(cR[0]);
@@ -274,12 +290,12 @@ public:
         __m256 vAmbG = _mm256_set1_ps(ambient.g);
         __m256 vAmbB = _mm256_set1_ps(ambient.b);
 
-        for (int y = minY; y < maxY; y++) {
+        for (int y = scanMinY; y < scanMaxY; y++) {
             float fy = (float)y;
             __m256 vY = _mm256_set1_ps(fy);
 
-            unsigned char* imgRowPtr = &renderer.canvas.backBuffer()[((y * renderer.canvas.width) + 0) * 3];
-            for (int x = minX; x < maxX; x += 8) {
+            unsigned char* imgRowPtr = &renderer.canvas.backBuffer()[((y * renderer.canvas.width) + 0) * 4];//backbuffer has been changed to RGBA
+            for (int x = scanMinX; x < scanMaxX; x += 8) {
                 __m256 vX = _mm256_add_ps(_mm256_set1_ps((float)x), vStepX);
                 __m256 e0 = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(va0, vX), _mm256_mul_ps(vb0, vY)), vc0);
                 __m256 e1 = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(va1, vX), _mm256_mul_ps(vb1, vY)), vc1);
@@ -292,9 +308,9 @@ public:
                 int maskInt = _mm256_movemask_ps(mask);
                 if (maskInt == 0) continue; 
 
-                __m256 vAlpha = _mm256_mul_ps(e0, vInvArea);
-                __m256 vBeta = _mm256_mul_ps(e1, vInvArea);
-                __m256 vGamma = _mm256_mul_ps(e2, vInvArea);
+                __m256 vAlpha = _mm256_mul_ps(e1, vInvArea);
+                __m256 vBeta = _mm256_mul_ps(e2, vInvArea);
+                __m256 vGamma = _mm256_mul_ps(e0, vInvArea);
 
                 //depth test
                 __m256 vCurrentZ = INTERPOLATE_AVX(v0_z, v1_z, v2_z, vAlpha, vBeta, vGamma);
@@ -340,17 +356,10 @@ public:
 
                 // write to zBuffer
                 _mm256_maskstore_ps(zPtr, _mm256_castps_si256(finalMask), vCurrentZ);
-                // write to canvas
-                int fMask = _mm256_movemask_ps(finalMask);
-UNROLL(4)
-                for (int i = 0; i < 8; ++i) {
-                    if ((fMask >> i) & 1) {
-                        int offset = (x + i) * 3;
-                        imgRowPtr[offset] = (unsigned char)((int*)&iR)[i];
-                        imgRowPtr[offset + 1] = (unsigned char)((int*)&iG)[i];
-                        imgRowPtr[offset + 2] = (unsigned char)((int*)&iB)[i];
-                    }
-                }
+                // pack to RGBA (little endian, store AABBGGRR in memory)
+                __m256i packed = _mm256_or_si256(iR, _mm256_or_si256(_mm256_slli_epi32(iG, 8), _mm256_slli_epi32(iB, 16)));
+                packed = _mm256_or_si256(packed, vFF000000);
+                _mm256_maskstore_epi32((int*)(imgRowPtr + x * 4), _mm256_castps_si256(finalMask), packed);
                 
             }
         }
